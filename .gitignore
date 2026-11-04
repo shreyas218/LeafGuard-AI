@@ -1,0 +1,10 @@
+.venv/
+.vscode/
+dataset/
+dataset_split/
+__pycache__/
+*.pyc
+
+app_backup.py
+app_before_camera_backup.py
+leafguard_cnn_backup.keras
