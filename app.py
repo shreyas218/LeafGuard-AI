@@ -139,6 +139,79 @@ def estimate_severity(pil_image):
 
     return level, lesion_ratio * 100, "Rough color-based estimate only; confirm visually and with an agriculture expert."
 
+
+
+def get_leaf_guidance(predicted_class):
+    """Return cautious, class-level guidance; this binary model does not identify diseases."""
+    label = predicted_class.strip().lower()
+
+    if "bad" in label:
+        return {
+            "status": "Possible unhealthy leaf",
+            "description": (
+                "The model classified this image as a bad leaf based on visual patterns "
+                "learned from the training images. This is a broad unhealthy/abnormal "
+                "category, not a diagnosis of a particular disease."
+            ),
+            "symptoms": [
+                "Look for brown or black spots, yellowing, or unusual discoloration.",
+                "Check for curling, wilting, holes, or damaged leaf edges.",
+                "Inspect whether similar symptoms appear on nearby leaves."
+            ],
+            "causes": [
+                "Possible causes include fungal or bacterial disease, pests, watering "
+                "stress, nutrient imbalance, or physical damage.",
+                "The model cannot distinguish among these causes."
+            ],
+            "actions": [
+                "Keep the plant under observation and avoid handling healthy plants "
+                "immediately after touching affected leaves.",
+                "Avoid overhead watering and improve air circulation around the plant.",
+                "Remove badly damaged leaves only when appropriate for the plant, and "
+                "clean tools after use.",
+                "Check the plant species and obtain a disease-specific diagnosis before "
+                "using any pesticide or treatment."
+            ],
+        }
+
+    if "good" in label or "healthy" in label:
+        return {
+            "status": "Likely healthy-looking leaf",
+            "description": (
+                "The model classified this image as a good leaf because its visual "
+                "patterns are closer to the good-leaf examples in its training data. "
+                "This does not guarantee that the plant is disease-free."
+            ),
+            "symptoms": [
+                "The image may show relatively even colour and no obvious damage "
+                "matching the bad-leaf examples.",
+                "Inspect both sides of the leaf for small spots, pests, or early changes."
+            ],
+            "causes": [
+                "No disease cause is indicated by this good-leaf prediction."
+            ],
+            "actions": [
+                "Continue appropriate watering and provide suitable light for the plant.",
+                "Maintain good air circulation and check leaves regularly.",
+                "Monitor new growth for spots, yellowing, wilting, or pests."
+            ],
+        }
+
+    return {
+        "status": "Class-specific guidance unavailable",
+        "description": (
+            f"The model returned the class '{predicted_class}'. The current guidance "
+            "is designed for the Good Leaf / Bad Leaf labels."
+        ),
+        "symptoms": ["Inspect the leaf visually for spots, discolouration, pests, or damage."],
+        "causes": ["This model output does not identify a specific cause."],
+        "actions": [
+            "Confirm the meaning of this class label in the training dataset.",
+            "Seek a plant-specific diagnosis before selecting a treatment."
+        ],
+    }
+
+
 # ---------- UI ----------
 st.title("🌿 LeafGuard")
 st.caption("AI-based leaf disease detection and preliminary severity assessment")
@@ -551,6 +624,8 @@ elif page == "2. Diagnose a Leaf":
 
         image = Image.open(image_source).convert("RGB")
 
+        prediction_result = None
+
         left, right = st.columns([1, 1])
 
         with left:
@@ -584,20 +659,36 @@ elif page == "2. Diagnose a Leaf":
                     probabilities = model.predict(array, verbose=0)[0]
 
                     best = int(np.argmax(probabilities))
+                    prediction_result = class_names[best]
 
                     st.success(f"Model used: {model_choice}")
 
-                    st.metric("Predicted class", class_names[best])
+                    
+                    # Professional diagnosis dashboard
+                    st.markdown("## 🌿 LeafGuard Diagnosis")
 
-                    st.metric(
-                        "Model confidence",
-                        f"{probabilities[best] * 100:.2f}%"
-                    )
+                    prediction = class_names[best]
+                    confidence = float(probabilities[best]) * 100
 
-                    st.write("Class probabilities")
+                    # Prediction summary
+                    result_col1, result_col2 = st.columns(2)
 
+                    with result_col1:
+                        st.metric(
+                            "Predicted class",
+                            prediction.title()
+                        )
+
+                    with result_col2:
+                        st.metric(
+                            "Model confidence",
+                            f"{confidence:.2f}%"
+                        )
+
+                    # Confidence chart
+                    st.markdown("### 📊 Class probabilities")
                     st.bar_chart({
-                        class_names[i]: float(probabilities[i])
+                        class_names[i].title(): float(probabilities[i]) * 100
                         for i in range(len(class_names))
                     })
 
@@ -610,27 +701,77 @@ elif page == "2. Diagnose a Leaf":
                     "Train this model first in Train & Evaluate."
                 )
 
-        # Preliminary severity assessment
+        # Leaf health explanation
+        if prediction_result is not None:
+            guidance = get_leaf_guidance(prediction_result)
+
+            st.divider()
+            st.markdown("## 🌱 Understanding Your Leaf")
+
+            st.subheader(guidance["status"])
+            st.write(guidance["description"])
+
+            detail_col1, detail_col2 = st.columns(2)
+
+            with detail_col1:
+                with st.container(border=True):
+                    st.markdown("### 🔎 What to inspect")
+                    for item in guidance["symptoms"]:
+                        st.markdown(f"- {item}")
+
+                    st.markdown("### 🦠 Possible causes")
+                    for item in guidance["causes"]:
+                        st.markdown(f"- {item}")
+
+            with detail_col2:
+                with st.container(border=True):
+                    st.markdown("### 💡 Recommended actions")
+                    for item in guidance["actions"]:
+                        st.markdown(f"- {item}")
+
+            st.warning(
+                "Treatment note: LeafGuard predicts only Good Leaf or Bad Leaf. "
+                "It cannot identify the exact disease, pathogen, or crop. "
+                "These recommendations are general care suggestions, not a "
+                "confirmed cure. Do not apply pesticides or fungicides based "
+                "only on this prediction."
+            )
+
+        # Severity assessment
         severity, ratio, note = estimate_severity(image)
 
-        st.markdown("### Preliminary severity")
+        st.divider()
+        
+        st.markdown("## 📈 Preliminary Severity Assessment")
 
-        st.metric("Estimated level", severity)
+        severity_col1, severity_col2 = st.columns(2)
 
-        if ratio is not None:
-            st.metric(
-                "Estimated discolored-pixel ratio",
-                f"{ratio:.1f}%"
-            )
+        with severity_col1:
+            st.metric("Estimated severity", severity)
+
+        with severity_col2:
+            if ratio is not None:
+                st.metric(
+                    "Discolored pixels",
+                    f"{ratio:.1f}%"
+                )
 
         st.caption(note)
 
-        st.warning(
-            "Do not use this prototype alone to choose pesticides "
-            "or treatment. The severity heuristic has not been "
-            "validated for field use."
+        st.info(
+            "Important: This severity estimate is calculated separately "
+            "from the AI classification using leaf colour information. "
+            "Therefore, a Good Leaf prediction can still show a high "
+            "discoloration estimate. This does not mean the AI has "
+            "identified a disease. Lighting, shadows, natural leaf "
+            "colour and image quality can affect this estimate."
         )
 
+        st.warning(
+            "This is a preliminary colour-based estimate, not a validated "
+            "measurement of disease severity. Confirm symptoms visually "
+            "and consult an agriculture expert before choosing treatment."
+        )
 
 
 elif page == "3. Project Status":
